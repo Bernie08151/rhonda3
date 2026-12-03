@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0c1118">
+<title>Abfahrten Bahnhof Stelle ↔ Hamburg Hbf</title>
+<style>
+  :root{
+    --bg:#0c1118; --ink:#f4f6fa; --dim:#aab8c8; --yellow:#ffd24d; --rule:#2c3646;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+  html,body{
+    width:100%; height:100%; background:var(--bg); color:var(--ink);
+    font-family:"Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow:hidden; overscroll-behavior:none;
+  }
+  /* Zwei Ticker teilen sich die ganze Bildschirmhöhe */
+  #app{
+    display:flex; flex-direction:column;
+    width:100%; height:100vh; height:100dvh;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  .ticker{
+    flex:1 1 0; min-height:0;
+    display:flex; flex-direction:column;
+    border-top:3px solid var(--c); background:var(--bg);
+  }
+  .t-head{
+    flex:0 0 auto; display:flex; align-items:baseline; gap:.55em;
+    padding:.25em .7em; background:var(--c); color:#fff; line-height:1.12;
+    font-size:clamp(.85rem, 3.8vw, 1.3rem); white-space:nowrap; overflow:hidden;
+  }
+  .t-head strong{font-weight:800; letter-spacing:.02em;}
+  .t-head small{font-size:.72em; font-weight:600; opacity:.92; overflow:hidden; text-overflow:ellipsis;}
+  .t-head .t-upd{margin-left:auto; font-size:.62em; font-weight:600; opacity:.8; flex:0 0 auto;}
+  .t-view{flex:1 1 0; min-height:0; display:flex; align-items:center; overflow:hidden; white-space:nowrap;}
+  .t-track{display:inline-flex; align-items:center; min-width:max-content; will-change:transform; backface-visibility:hidden;}
+  .t-track.msg{min-width:0; white-space:normal;}
+  .t-msg{padding:0 .9em; color:#c6d0dc; font-size:clamp(1.05rem, 4.6vw, 1.5rem); line-height:1.3;}
+
+  /* Abfahrtseintrag – Größe richtet sich nach Breite UND Höhe des Handys */
+  .dep{
+    --fs:clamp(1.35rem, min(7.6vw, 4.9dvh), 2.8rem);
+    display:inline-flex; align-items:center; gap:.45em;
+    padding:0 .8em; height:100%; font-size:var(--fs);
+    border-right:2px solid var(--rule);
+  }
+  .dep .line{
+    font-weight:800; color:#fff; background:var(--c); padding:.1em .4em; border-radius:.25em;
+    min-width:2.1em; text-align:center;
+  }
+  .dep .time{font-size:1.22em; font-weight:800; color:#fff; font-variant-numeric:tabular-nums;}
+  .dep .cd{display:inline-block; min-width:5.4em; font-weight:700; color:var(--yellow); font-variant-numeric:tabular-nums;}
+  .dep .delay{color:#ffb36b; font-weight:700; font-size:.85em;}
+  .dep .plat{color:#b9c6d5; font-size:.75em;}
+  .dep.cancelled .time,.dep.cancelled .cd{text-decoration:line-through; color:#ff7777;}
+  /* Trennung am Ende des Durchlaufs: danach beginnt wieder die nächste Abfahrt */
+  .sep{
+    display:inline-flex; align-items:center; gap:.5em; height:100%;
+    padding:0 .7em; font-size:clamp(1.35rem, min(7.6vw, 4.9dvh), 2.8rem);
+    border-left:.14em solid var(--yellow); border-right:.14em solid var(--yellow);
+    background:rgba(255,210,77,.08);
+  }
+  .sep b{
+    font-size:.5em; font-weight:800; letter-spacing:.06em; color:#111; background:var(--yellow);
+    padding:.35em .7em; border-radius:2em; white-space:nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <section class="ticker" id="t-direct-out" style="--c:#8f0a14" aria-label="Direktverbindungen Bahnhof Stelle nach Hamburg Hauptbahnhof">
+    <div class="t-head"><strong>Stelle → Hamburg Hbf</strong><small>Direkt · kein Umstieg · 2 Stunden</small><span class="t-upd"></span></div>
+    <div class="t-view"><div class="t-track"></div></div>
+  </section>
+  <section class="ticker" id="t-indirect-out" style="--c:#b45b12" aria-label="Verbindungen Bahnhof Stelle nach Hamburg Hauptbahnhof mit Umstieg">
+    <div class="t-head"><strong>Stelle → Hamburg Hbf</strong><small>Mit Umstieg · 90 Minuten</small><span class="t-upd"></span></div>
+    <div class="t-view"><div class="t-track"></div></div>
+  </section>
+  <section class="ticker" id="t-direct-in" style="--c:#155b91" aria-label="Direktverbindungen Hamburg Hauptbahnhof nach Bahnhof Stelle">
+    <div class="t-head"><strong>Hamburg Hbf → Stelle</strong><small>Direkt · kein Umstieg · 2 Stunden</small><span class="t-upd"></span></div>
+    <div class="t-view"><div class="t-track"></div></div>
+  </section>
+  <section class="ticker" id="t-indirect-in" style="--c:#267b78" aria-label="Verbindungen Hamburg Hauptbahnhof nach Bahnhof Stelle mit Umstieg">
+    <div class="t-head"><strong>Hamburg Hbf → Stelle</strong><small>Mit Umstieg · 90 Minuten</small><span class="t-upd"></span></div>
+    <div class="t-view"><div class="t-track"></div></div>
+  </section>
+</div>
+
+<script>
+/* Vier Laufleisten für Bahnhof Stelle (Landkreis Harburg) <-> Hamburg Hbf.
+   Die Journeys-API liefert vollständige Reiseverläufe. Ein Direktzug hat
+   genau einen ÖPNV-Abschnitt; Umsteigeverbindungen haben mindestens zwei. */
+const API = 'https://v6.db.transport.rest';
+const SPEED = 65;
+const tickers = [];
+const stationCache = {};
+
+function hhmm(d) {
+  return d.toLocaleTimeString('de-DE', {hour:'2-digit', minute:'2-digit'});
+}
+function asDate(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+function esc(v) {
+  return String(v ?? '').replace(/[<>&"]/g, '');
+}
+function getLine(leg) {
+  return leg?.line?.name || leg?.line?.product || leg?.name || 'Zug';
+}
+function getPlatform(leg) {
+  return leg?.departurePlatform || leg?.platform || '';
+}
+function getDelay(leg) {
+  const n = Number(leg?.departureDelay ?? leg?.delay);
+  if (!Number.isFinite(n) || n < 60) return null;
+  return Math.round(n / 60);
+}
+
+async function api(path) {
+  const ctl = new AbortController();
+  const timeout = setTimeout(() => ctl.abort(), 18000);
+  try {
+    const res = await fetch(API + path, {
+      cache: 'no-store',
+      signal: ctl.signal,
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!res.ok) throw new Error('Fahrplanauskunft HTTP ' + res.status);
+    return await res.json();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Zeitüberschreitung bei der Fahrplanauskunft');
+    if (e instanceof TypeError) throw new Error('Netzwerkfehler beim Abruf der Fahrplanauskunft (ggf. CORS)');
+    throw e;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function resolveStation(key, query, exactName) {
+  if (stationCache[key]) return stationCache[key];
+  const rows = await api('/locations?' + new URLSearchParams({
+    query, results: '15', stops: 'true', addresses: 'false', poi: 'false'
+  }));
+  const list = Array.isArray(rows) ? rows : (rows.locations || []);
+  const norm = s => String(s || '').toLocaleLowerCase('de').replace(/\s+/g, ' ').trim();
+  const exact = list.find(x => norm(x.name) === norm(exactName) && x.id);
+  const match = exact || list.find(x => norm(x.name).includes(norm(exactName)) && x.id);
+  if (!match) throw new Error('Bahnhof "' + exactName + '" wurde in der Fahrplanauskunft nicht gefunden');
+  stationCache[key] = match.id;
+  return match.id;
+}
+
+function transitLegs(journey) {
+  return (journey.legs || []).filter(leg => !leg.walking && (leg.line || leg.mode || leg.product));
+}
+
+function journeyDeparture(journey) {
+  const legs = transitLegs(journey);
+  if (!legs.length) return null;
+  const first = legs[0];
+  const when = asDate(first.departure || first.plannedDeparture || first.when);
+  if (!when) return null;
+  return {
+    when,
+    line: getLine(first),
+    delay: getDelay(first),
+    platform: getPlatform(first),
+    cancelled: first.cancelled === true || journey.cancelled === true,
+    transfers: Math.max(0, legs.length - 1),
+    destination: journey.destination?.name || first.destination?.name || ''
+  };
+}
+
+async function loadDirection(fromId, toId) {
+  const now = new Date();
+  const url = '/journeys?' + new URLSearchParams({
+    from: fromId,
+    to: toId,
+    departure: now.toISOString(),
+    results: '60',
+    stopovers: 'true',
+    transfers: '1',
+    remarks: 'true',
+    language: 'de'
+  });
+  const data = await api(url);
+  const journeys = data.journeys || [];
+  const out = [], indirect = [];
+  const seen = new Set();
+  for (const journey of journeys) {
+    const dep = journeyDeparture(journey);
+    if (!dep) continue;
+    const mins = (dep.when.getTime() - now.getTime()) / 60000;
+    if (mins < -1 || mins > 120) continue;
+    const key = dep.line + '|' + Math.round(dep.when.getTime() / 60000) + '|' + dep.transfers;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (dep.transfers === 0) out.push(dep);
+    else indirect.push(dep);
+  }
+  out.sort((x,y) => x.when-y.when);
+  indirect.sort((x,y) => x.when-y.when);
+  return { direct: out, indirect };
+}
+
+function makeTicker(id, windowMin, emptyMsg) {
+  const root = document.getElementById(id);
+  const t = {
+    id, windowMin, emptyMsg, items: [], offset: 0, halfW: 0,
+    hold: false, sig: '', lastFetch: 0,
+    track: root.querySelector('.t-track'),
+    view: root.querySelector('.t-view'),
+    upd: root.querySelector('.t-upd')
+  };
+  t.view.addEventListener('mouseenter', () => t.hold = true);
+  t.view.addEventListener('mouseleave', () => t.hold = false);
+  t.view.addEventListener('touchstart', () => t.hold = true, {passive:true});
+  t.view.addEventListener('touchend', () => t.hold = false);
+  t.view.addEventListener('touchcancel', () => t.hold = false);
+  tickers.push(t);
+  return t;
+}
+
+function message(t, value) {
+  t.sig = 'msg:' + value; t.halfW = 0; t.offset = 0;
+  t.track.classList.add('msg');
+  t.track.style.transform = 'none';
+  t.track.textContent = '';
+  const span = document.createElement('span');
+  span.className = 't-msg';
+  span.textContent = value;
+  t.track.appendChild(span);
+}
+
+function render(t) {
+  const now = Date.now(), until = now + t.windowMin * 60000;
+  const rows = t.items.filter(x => x.when.getTime() >= now - 60000 && x.when.getTime() <= until);
+  if (!rows.length) { message(t, t.emptyMsg); return; }
+  const sig = rows.map(x => [x.line,x.when.getTime(),x.delay,x.cancelled,x.platform].join('|')).join(';');
+  if (sig === t.sig && t.halfW > 0) {
+    t.track.querySelectorAll('.cd[data-i]').forEach(el => {
+      const d = rows[Number(el.dataset.i)];
+      if (d) {
+        const m = Math.max(0, Math.round((d.when.getTime()-now)/60000));
+        el.textContent = m === 0 ? 'jetzt' : 'in ' + m + ' Min.';
+      }
+    });
+    return;
+  }
+  const html = rows.map((d,i) => {
+    const m = Math.max(0, Math.round((d.when.getTime()-now)/60000));
+    const cd = m === 0 ? 'jetzt' : 'in ' + m + ' Min.';
+    return `<span class="dep${d.cancelled?' cancelled':''}"><span class="line">${esc(d.line)}</span>`+
+      `<span class="time">${hhmm(d.when)}</span><span class="cd" data-i="${i}">${cd}</span>`+
+      `${d.delay ? `<span class="delay">+${d.delay}</span>` : ''}`+
+      `${d.platform ? `<span class="plat">Gl. ${esc(d.platform)}</span>` : ''}</span>`;
+  }).join('') + '<span class="sep"><b>NÄCHSTE ▶</b></span>';
+  t.track.classList.remove('msg');
+  t.track.innerHTML = html;
+  const unitW = Math.max(1, t.track.getBoundingClientRect().width);
+  const copies = Math.max(1, Math.ceil(t.view.clientWidth / unitW));
+  const half = html.repeat(copies);
+  t.track.innerHTML = half + half;
+  t.halfW = t.track.getBoundingClientRect().width / 2;
+  t.offset = t.halfW ? t.offset % t.halfW : 0;
+  t.sig = sig;
+}
+
+async function refreshAll(force=false) {
+  if (!force && tickers.some(t => Date.now()-t.lastFetch < 55000)) return;
+  tickers.forEach(t => t.lastFetch = Date.now());
+  try {
+    const [stelle, hbf] = await Promise.all([
+      resolveStation('stelle', 'Stelle Bahnhof Landkreis Harburg', 'Stelle'),
+      resolveStation('hbf', 'Hamburg Hbf', 'Hamburg Hbf')
+    ]);
+    const [outbound, inbound] = await Promise.all([
+      loadDirection(stelle, hbf),
+      loadDirection(hbf, stelle)
+    ]);
+    const now = new Date();
+    const mapping = [
+      ['t-direct-out', outbound.direct, 120],
+      ['t-indirect-out', outbound.indirect, 90],
+      ['t-direct-in', inbound.direct, 120],
+      ['t-indirect-in', inbound.indirect, 90]
+    ];
+    for (const [id, rows] of mapping) {
+      const t = tickers.find(x => x.id === id);
+      t.items = rows;
+      t.upd.textContent = 'Stand ' + hhmm(now);
+      render(t);
+    }
+  } catch (e) {
+    console.error('Abfahrtsdaten:', e);
+    for (const t of tickers) {
+      if (!t.items.length) message(t, 'Live-Daten nicht abrufbar: ' + e.message);
+      else render(t);
+    }
+  }
+}
+
+let lastTs = 0;
+function frame(ts) {
+  if (lastTs) {
+    const dt = Math.min(.1, (ts-lastTs)/1000);
+    for (const t of tickers) {
+      if (t.halfW > 0) {
+        if (!t.hold) t.offset = (t.offset + dt*SPEED) % t.halfW;
+        t.track.style.transform = `translate3d(${-t.offset}px,0,0)`;
+      }
+    }
+  }
+  lastTs = ts;
+  requestAnimationFrame(frame);
+}
+
+makeTicker('t-direct-out', 120, 'Keine Direktverbindung (ohne Umstieg) in den nächsten 2 Stunden.');
+makeTicker('t-indirect-out', 90, 'Keine Verbindung mit Umstieg in den nächsten 90 Minuten.');
+makeTicker('t-direct-in', 120, 'Keine Direktverbindung (ohne Umstieg) in den nächsten 2 Stunden.');
+makeTicker('t-indirect-in', 90, 'Keine Verbindung mit Umstieg in den nächsten 90 Minuten.');
+
+requestAnimationFrame(frame);
+refreshAll(true);
+setInterval(() => refreshAll(true), 60000);
+setInterval(() => tickers.forEach(render), 15000);
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => tickers.forEach(t => { t.sig=''; render(t); }), 200);
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshAll(true);
+});
+</script>
+</body>
+</html>
